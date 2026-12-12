@@ -1,6 +1,7 @@
 """Main entry point: scan a message from any channel and produce a verdict."""
 from __future__ import annotations
 
+from . import ai_review
 from .email_parser import parse_email
 from .language import analyze_text
 from .models import Finding, ScanResult
@@ -20,6 +21,7 @@ ADVICE = {
     "attachment": "Don't open the attachment. Ask the sender through another channel whether they really sent it.",
     "sender": "The sender identity looks forged. Don't reply; report it as phishing.",
     "prize": "Unexpected prizes and refunds that require a fee or your details are scams.",
+    "ai": "Claude's review found signs of deception: verify the sender through a channel you already trust before acting.",
     "job_scam": "Legitimate employers don't recruit via random WhatsApp messages or pay you for 'tasks' after a deposit.",
 }
 
@@ -52,7 +54,8 @@ def _combine(findings: list[Finding], link_scores: list[int]) -> int:
 
 
 def _finish(result: ScanResult, findings: list[Finding], link_reports: list, tactics: list[str],
-            online: bool) -> ScanResult:
+            online: bool, body: str = "", attachments: list[str] | None = None,
+            ai: bool | None = None) -> ScanResult:
     urls_for_rep = [normalize(r.url) for r in link_reports]
     if online and urls_for_rep:
         rep = check_urls(urls_for_rep)
@@ -70,6 +73,16 @@ def _finish(result: ScanResult, findings: list[Finding], link_reports: list, tac
     result.score = _combine(findings, link_scores)
     if any(f.category == "reputation" for f in findings):
         result.score = max(result.score, 90)
+
+    if ai_review.should_review(result.score, body, ai):
+        opinion = ai_review.review(result.channel, result.sender, result.subject, body,
+                                   result.findings, result.links, attachments)
+        result.ai_review = opinion
+        result.score, extra = ai_review.merge(result.score, opinion)
+        if extra:
+            findings.append(extra)
+            result.findings.insert(0, extra)
+            result.tactics.extend(t for t in opinion.get("tactics", []) if t not in result.tactics)
     result.verdict = _verdict(result.score)
 
     advice: list[str] = []
@@ -85,8 +98,8 @@ def _finish(result: ScanResult, findings: list[Finding], link_reports: list, tac
 
 
 def scan_text(text: str, channel: str = "manual", sender: str = "", subject: str = "",
-              online: bool = True) -> ScanResult:
-    """Scan an SMS / WhatsApp / chat message or pasted text."""
+              online: bool = True, ai: bool | None = None) -> ScanResult:
+    """ai: None = follow AI_REVIEW setting, True = always ask Claude, False = never."""
     full = f"{subject}\n{text}" if subject else text
     findings, tactics = analyze_text(full)
     link_reports = [analyze_url(u) for u in extract_urls(full)[:25]]
@@ -101,10 +114,10 @@ def scan_text(text: str, channel: str = "manual", sender: str = "", subject: str
                                     f"alphanumeric sender ID '{sender}' can be spoofed easily"))
 
     res = ScanResult(channel=channel, sender=sender, subject=subject, preview=text[:280])
-    return _finish(res, findings, link_reports, tactics, online)
+    return _finish(res, findings, link_reports, tactics, online, body=text, ai=ai)
 
 
-def scan_email(raw: bytes | str, online: bool = True) -> ScanResult:
+def scan_email(raw: bytes | str, online: bool = True, ai: bool | None = None) -> ScanResult:
     """Scan a full raw e-mail (RFC 822 / .eml)."""
     pe = parse_email(raw)
     full = f"{pe.subject}\n{pe.text}"
@@ -133,4 +146,5 @@ def scan_email(raw: bytes | str, online: bool = True) -> ScanResult:
 
     sender = f"{pe.sender_name} <{pe.sender}>" if pe.sender_name else pe.sender
     res = ScanResult(channel="email", sender=sender, subject=pe.subject, preview=pe.text[:280])
-    return _finish(res, findings, link_reports, tactics, online)
+    return _finish(res, findings, link_reports, tactics, online, body=pe.text,
+                   attachments=pe.attachments, ai=ai)

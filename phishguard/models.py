@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 @dataclass
 class Finding:
-    category: str      # language | link | sender | attachment | reputation
+    category: str      # language | link | sender | attachment | reputation | ai
     code: str
     weight: int
     message: str
@@ -27,6 +27,7 @@ class ScanResult:
     links: list[dict] = field(default_factory=list)
     tactics: list[str] = field(default_factory=list)
     advice: list[str] = field(default_factory=list)
+    ai_review: dict | None = None      # Claude's second opinion, when enabled
     scanned_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds"))
     id: int | None = None
 
