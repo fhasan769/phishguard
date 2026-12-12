@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PhishGuard — message scanner</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#16181d;--muted:#5d6470;--line:#e3e6ea;--safe:#1f8a4c;--sus:#b26b00;--bad:#c62828;--accent:#2457d6}
+  @media (prefers-color-scheme:dark){:root{--bg:#111317;--card:#1a1d23;--ink:#e8eaee;--muted:#9aa1ad;--line:#2a2f37;--safe:#3fbf73;--sus:#e6a23c;--bad:#ef5350;--accent:#6b93ff}}
+  *{box-sizing:border-box} [hidden]{display:none!important}
+  body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  header{padding:18px 24px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;background:var(--card)}
+  header h1{font-size:18px;margin:0} header .sub{color:var(--muted);font-size:13px}
+  main{max-width:1180px;margin:0 auto;padding:20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px}
+  h2{font-size:15px;margin:0 0 12px}
+  .tabs{display:flex;gap:6px;margin-bottom:10px}
+  .tabs button{border:1px solid var(--line);background:transparent;color:var(--ink);padding:6px 12px;border-radius:6px;cursor:pointer;font:inherit}
+  .tabs button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+  textarea,input{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px}
+  textarea{min-height:170px;resize:vertical;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+  .row{display:flex;gap:8px;margin:8px 0}
+  .btn{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:9px 18px;font:inherit;font-weight:600;cursor:pointer}
+  .btn:disabled{opacity:.6}
+  .muted{color:var(--muted);font-size:13px}
+  .verdict{display:flex;align-items:center;gap:14px;padding:14px;border-radius:8px;margin:14px 0;border:1px solid var(--line)}
+  .verdict .score{font-size:30px;font-weight:700;min-width:64px;text-align:center}
+  .safe{color:var(--safe)} .suspicious{color:var(--sus)} .dangerous{color:var(--bad)}
+  .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:6px}
+  .bar>i{display:block;height:100%}
+  ul.f{padding-left:0;list-style:none;margin:0} ul.f li{padding:7px 0;border-top:1px solid var(--line);display:flex;gap:10px}
+  .tag{font-size:11px;text-transform:uppercase;letter-spacing:.04em;border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--muted);white-space:nowrap;height:fit-content}
+  .w{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+  .chips span{display:inline-block;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:2px 10px;margin:2px;font-size:12px}
+  .advice{background:var(--bg);border-left:3px solid var(--accent);padding:10px 12px;border-radius:4px;margin-top:10px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:7px 6px;white-space:nowrap;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:500}
+  tr.clickable{cursor:pointer} tr.clickable:hover{background:var(--bg)}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+  .stat{border:1px solid var(--line);border-radius:8px;padding:10px}
+  .stat b{display:block;font-size:22px}
+  .full{grid-column:1/-1}
+  code{font-size:12px;word-break:break-all}
+  .ellipsis{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+</head>
+<body>
+<header>
+  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+  <div><h1>PhishGuard</h1><div class="sub">Scans e-mail, SMS and WhatsApp messages for phishing, social engineering and malicious links</div></div>
+</header>
+<main>
+  <section class="card">
+    <h2>Scan a message</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-ch="whatsapp" aria-selected="true">WhatsApp</button>
+      <button role="tab" data-ch="sms" aria-selected="false">SMS</button>
+      <button role="tab" data-ch="email" aria-selected="false">E-mail (raw source / .eml)</button>
+    </div>
+    <div id="simple">
+      <div class="row"><input id="sender" placeholder="Sender (optional) — e.g. +44 7700 900123 or 'BANK'"></div>
+    </div>
+    <textarea id="text" placeholder="Paste the message here…"></textarea>
+    <div class="row" id="emlrow" hidden><input type="file" id="eml" accept=".eml,message/rfc822,text/plain"></div>
+    <div class="row"><button class="btn" id="go">Scan</button><span class="muted" id="hint">Tip: in Gmail use “Show original”, in Outlook “View message source”, then paste it all.</span></div>
+    <div id="result"></div>
+  </section>
+
+  <section class="card">
+    <h2>Overview</h2>
+    <div class="stats" id="stats"></div>
+    <div class="muted" id="status"></div>
+    <h2 style="margin-top:16px">Recent scans</h2>
+    <div style="overflow:auto;max-height:520px"><table>
+      <thead><tr><th>When</th><th>Channel</th><th>From</th><th>Verdict</th><th>Score</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let channel = "whatsapp";
+const hdrs = () => { const t = localStorage.getItem("pg_token"); return t ? {"X-API-Token": t} : {}; };
+
+async function api(path, opts = {}) {
+  opts.headers = Object.assign({}, opts.headers || {}, hdrs());
+  let r = await fetch(path, opts);
+  if (r.status === 401) {
+    const t = prompt("This PhishGuard server needs its API token:");
+    if (!t) throw new Error("unauthorised");
+    localStorage.setItem("pg_token", t);
+    opts.headers["X-API-Token"] = t;
+    r = await fetch(path, opts);
+  }
+  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  return r.json();
+}
+
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", x === b));
+  channel = b.dataset.ch;
+  $("#simple").hidden = channel === "email";
+  $("#emlrow").hidden = channel !== "email";
+  $("#hint").hidden = channel !== "email";
+  $("#text").placeholder = channel === "email" ? "Paste the full raw e-mail source (headers + body), or choose an .eml file below…" : "Paste the message here…";
+});
+$("#hint").hidden = true;
+
+$("#go").onclick = async () => {
+  const btn = $("#go"); btn.disabled = true; btn.textContent = "Scanning…";
+  try {
+    let res;
+    if (channel === "email") {
+      const fd = new FormData();
+      const f = $("#eml").files[0];
+      if (f) fd.append("file", f); else fd.append("raw", $("#text").value);
+      res = await api("/api/scan/email", {method: "POST", body: fd});
+    } else {
+      res = await api("/api/scan", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({text: $("#text").value, channel, sender: $("#sender").value})});
+    }
+    render(res, $("#result"));
+    refresh();
+  } catch (e) { $("#result").innerHTML = `<p class="dangerous">Error: ${esc(e.message)}</p>`; }
+  btn.disabled = false; btn.textContent = "Scan";
+};
+
+const label = {safe: "Looks safe", suspicious: "Suspicious", dangerous: "Dangerous — likely a scam"};
+function render(r, el) {
+  const color = `var(--${r.verdict === "safe" ? "safe" : r.verdict === "suspicious" ? "sus" : "bad"})`;
+  el.innerHTML = `
+    <div class="verdict">
+      <div class="score ${r.verdict}">${r.score}</div>
+      <div style="flex:1"><b class="${r.verdict}">${label[r.verdict]}</b>
+        <div class="muted">${esc(r.channel)}${r.sender ? " · " + esc(r.sender) : ""}${r.subject ? " · “" + esc(r.subject) + "”" : ""}</div>
+        <div class="bar"><i style="width:${r.score}%;background:${color}"></i></div></div>
+    </div>
+    ${r.tactics.length ? `<div class="chips">${r.tactics.map(t => `<span>${esc(t)}</span>`).join("")}</div>` : ""}
+    ${r.advice.length ? `<div class="advice">${r.advice.map(a => `<div>${esc(a)}</div>`).join("")}</div>` : ""}
+    ${r.findings.length ? `<h2 style="margin-top:14px">Why</h2><ul class="f">${r.findings.map(f =>
+        `<li><span class="tag">${esc(f.category)}</span><span>${esc(f.message)}</span><span class="w">+${f.weight}</span></li>`).join("")}</ul>`
+      : `<p class="muted">No phishing indicators found. Stay alert anyway — no scanner catches everything.</p>`}
+    ${r.links.length ? `<h2 style="margin-top:14px">Links (${r.links.length})</h2><table>${r.links.map(l =>
+        `<tr><td><code>${esc(l.url)}</code></td><td class="${l.score >= 55 ? "dangerous" : l.score >= 25 ? "suspicious" : "safe"}" style="text-align:right">${l.score}</td></tr>`).join("")}</table>` : ""}`;
+}
+
+async function refresh() {
+  try {
+    const [st, rows] = await Promise.all([api("/api/status"), api("/api/scans?limit=60")]);
+    const s = st.stats;
+    $("#stats").innerHTML = [["Scanned", s.total, ""], ["Safe", s.safe, "safe"], ["Suspicious", s.suspicious, "suspicious"], ["Dangerous", s.dangerous, "dangerous"]]
+      .map(([k, v, c]) => `<div class="stat"><span class="muted">${k}</span><b class="${c}">${v || 0}</b></div>`).join("");
+    $("#status").innerHTML = `E-mail (IMAP): ${esc(st.imap)} · WhatsApp: ${esc(st.whatsapp)} · SMS: ${esc(st.sms)} · Reputation lookups: ${st.reputation_providers.length ? esc(st.reputation_providers.join(", ")) : "off (offline heuristics only)"}`;
+    window._rows = rows;
+    $("#rows").innerHTML = rows.map((r, i) => `<tr class="clickable" data-i="${i}">
+      <td>${esc(new Date(r.scanned_at).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}))}</td><td>${esc(r.channel)}</td>
+      <td class="ellipsis">${esc(r.sender || r.subject || "—")}</td>
+      <td class="${r.verdict}">${r.verdict}</td><td>${r.score}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">Nothing scanned yet.</td></tr>`;
+    document.querySelectorAll("#rows tr.clickable").forEach(tr => tr.onclick = () => { render(window._rows[tr.dataset.i], $("#result")); scrollTo({top: 0, behavior: "smooth"}); });
+  } catch (e) { $("#status").textContent = "Could not load history: " + e.message; }
+}
+refresh(); setInterval(refresh, 15000);
+</script>
+</body>
+</html>
