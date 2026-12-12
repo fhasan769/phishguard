@@ -11,10 +11,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import connectors, reputation, storage
+from . import ai_review, connectors, reputation, storage
 from .scanner import scan_email, scan_text
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -66,27 +67,30 @@ class TextIn(BaseModel):
     sender: str = ""
     subject: str = ""
     save: bool = True
+    ai: bool | None = None   # None = follow AI_REVIEW, True/False = force Claude review on/off
 
 
 @app.post("/api/scan", dependencies=[Depends(require_token)])
 def api_scan(body: TextIn) -> dict:
     """Scan a message. Works for anything you can forward: iOS Shortcuts, Android
     SMS-forwarder apps, Tasker, Zapier, Power Automate, browser extensions…"""
-    r = scan_text(body.text, channel=body.channel, sender=body.sender, subject=body.subject)
+    r = scan_text(body.text, channel=body.channel, sender=body.sender, subject=body.subject, ai=body.ai)
     if body.save:
         connectors.process(r)
     return r.to_dict()
 
 
 @app.post("/api/scan/email", dependencies=[Depends(require_token)])
-async def api_scan_email(file: UploadFile | None = File(default=None), raw: str | None = Form(default=None)) -> dict:
+async def api_scan_email(file: UploadFile | None = File(default=None), raw: str | None = Form(default=None),
+                         ai: bool | None = Form(default=None)) -> dict:
     """Scan a raw e-mail: upload a .eml file or post the full source as `raw`."""
     data = await file.read() if file else (raw or "").encode()
     if not data.strip():
         raise HTTPException(400, "provide an .eml file or raw e-mail source")
     if len(data) > 25_000_000:
         raise HTTPException(413, "e-mail too large")
-    return connectors.process(scan_email(data)).to_dict()
+    r = await run_in_threadpool(scan_email, data, True, ai)
+    return (await run_in_threadpool(connectors.process, r)).to_dict()
 
 
 @app.get("/api/scans", dependencies=[Depends(require_token)])
@@ -103,6 +107,7 @@ def api_status() -> dict:
         "sms": "signature-verified" if os.getenv("TWILIO_AUTH_TOKEN") else "open (no TWILIO_AUTH_TOKEN)",
         "reputation_providers": reputation.enabled(),
         "alerts": bool(os.getenv("ALERT_WEBHOOK_URL")),
+        "ai_review": ai_review.mode(),
     }
 
 
@@ -124,7 +129,7 @@ async def wa_incoming(request: Request, x_hub_signature_256: str | None = Header
     body = await request.body()
     if not connectors.whatsapp_signature_ok(body, x_hub_signature_256):
         raise HTTPException(401, "bad signature")
-    results = connectors.whatsapp_handle(await request.json())
+    results = await run_in_threadpool(connectors.whatsapp_handle, await request.json())
     return {"scanned": len(results)}
 
 
@@ -134,7 +139,7 @@ async def sms_incoming(request: Request, x_twilio_signature: str | None = Header
     url = os.getenv("PUBLIC_BASE_URL", "").rstrip("/") + "/webhooks/sms" if os.getenv("PUBLIC_BASE_URL") else str(request.url)
     if not connectors.twilio_signature_ok(url, form, x_twilio_signature):
         raise HTTPException(401, "bad signature")
-    r = connectors.twilio_handle(form)
+    r = await run_in_threadpool(connectors.twilio_handle, form)
     # Optionally answer the person who forwarded it
     if os.getenv("SMS_REPLY_WARNINGS") == "1" and r.verdict != "safe":
         msg = f"PhishGuard: {r.verdict.upper()} (score {r.score}). {r.advice[0] if r.advice else ''}"
