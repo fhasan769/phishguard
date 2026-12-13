@@ -36,6 +36,7 @@
   .ai{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:10px}
   .ai b{font-size:13px} .ai ul{margin:6px 0 0;padding-left:18px}
   label.chk{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)} label.chk input{width:auto}
+  details.sent{margin-top:8px;font-size:13px} details.sent pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;max-height:260px;overflow:auto;font-size:12px}
   .advice{background:var(--bg);border-left:3px solid var(--accent);padding:10px 12px;border-radius:4px;margin-top:10px}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th,td{text-align:left;padding:7px 6px;white-space:nowrap;border-bottom:1px solid var(--line);vertical-align:top}
@@ -68,7 +69,7 @@
     <textarea id="text" placeholder="Paste the message here…"></textarea>
     <div class="row" id="emlrow" hidden><input type="file" id="eml" accept=".eml,message/rfc822,text/plain"></div>
     <div class="row" style="align-items:center"><button class="btn" id="go">Scan</button>
-      <label class="chk" title="Sends the message text to Anthropic's Claude API for a second opinion"><input type="checkbox" id="ai"> Ask Claude</label><span class="muted" id="hint">Tip: in Gmail use “Show original”, in Outlook “View message source”, then paste it all.</span></div>
+      <label class="chk" title="Asks Anthropic's Claude for a second opinion. What is sent depends on the privacy mode (AI_PRIVACY)."><input type="checkbox" id="ai"> Ask Claude</label><span class="muted" id="hint">Tip: in Gmail use “Show original”, in Outlook “View message source”, then paste it all.</span></div>
     <div id="result"></div>
   </section>
 
@@ -153,13 +154,20 @@ function render(r, el) {
         `<tr><td><code>${esc(l.url)}</code></td><td class="${l.score >= 55 ? "dangerous" : l.score >= 25 ? "suspicious" : "safe"}" style="text-align:right">${l.score}</td></tr>`).join("")}</table>` : ""}`;
 }
 
+const privacyLabel = {mask: "personal data masked", indicators: "indicators only, no message text", off: "sent unmasked"};
+function sentBox(a) {
+  if (!a.sent) return "";
+  const masked = Object.entries(a.masked || {}).map(([k, n]) => `${n} ${k.toLowerCase().replace(/_/g, " ")}`).join(", ");
+  return `<details class="sent"><summary>What was sent to Claude (${esc(privacyLabel[a.privacy] || a.privacy)}${masked ? ": " + esc(masked) : ""})</summary><pre>${esc(a.sent)}</pre></details>`;
+}
 function aiBox(a) {
   if (!a) return "";
-  if (a.status !== "ok") return `<div class="ai muted">Claude review unavailable: ${esc(a.error || a.status)}. Showing the rule-based verdict.</div>`;
+  if (a.status !== "ok") return `<div class="ai muted">Claude review unavailable: ${esc(a.error || a.status)}. Showing the rule-based verdict.${sentBox(a)}</div>`;
   return `<div class="ai"><b>Claude's second opinion: <span class="${a.verdict}">${esc(a.verdict)}</span></b>
     <span class="muted">· ${esc(a.confidence)} confidence${a.scam_type && a.scam_type.toLowerCase() !== "none" ? " · " + esc(a.scam_type) : ""}</span>
     <div>${esc(a.explanation)}</div>
-    ${a.red_flags && a.red_flags.length ? `<ul>${a.red_flags.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`;
+    ${a.red_flags && a.red_flags.length ? `<ul>${a.red_flags.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    ${sentBox(a)}</div>`;
 }
 
 async function refresh() {
@@ -168,7 +176,7 @@ async function refresh() {
     const s = st.stats;
     $("#stats").innerHTML = [["Scanned", s.total, ""], ["Safe", s.safe, "safe"], ["Suspicious", s.suspicious, "suspicious"], ["Dangerous", s.dangerous, "dangerous"]]
       .map(([k, v, c]) => `<div class="stat"><span class="muted">${k}</span><b class="${c}">${v || 0}</b></div>`).join("");
-    $("#status").innerHTML = `E-mail (IMAP): ${esc(st.imap)} · WhatsApp: ${esc(st.whatsapp)} · SMS: ${esc(st.sms)} · Claude review: ${esc(st.ai_review)} · Reputation lookups: ${st.reputation_providers.length ? esc(st.reputation_providers.join(", ")) : "off (offline heuristics only)"}`;
+    $("#status").innerHTML = `E-mail (IMAP): ${esc(st.imap)} · WhatsApp: ${esc(st.whatsapp)} · SMS: ${esc(st.sms)} · Claude review: ${esc(st.ai_review)}${st.ai_review !== "off" ? " (" + esc(privacyLabel[st.ai_privacy] || st.ai_privacy) + ")" : ""} · Reputation lookups: ${st.reputation_providers.length ? esc(st.reputation_providers.join(", ")) : "off (offline heuristics only)"}`;
     window._rows = rows;
     $("#rows").innerHTML = rows.map((r, i) => `<tr class="clickable" data-i="${i}">
       <td>${esc(new Date(r.scanned_at).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}))}</td><td>${esc(r.channel)}</td>

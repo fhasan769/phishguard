@@ -108,6 +108,7 @@ def api_status() -> dict:
         "reputation_providers": reputation.enabled(),
         "alerts": bool(os.getenv("ALERT_WEBHOOK_URL")),
         "ai_review": ai_review.mode(),
+        "ai_privacy": ai_review.privacy_mode(),
     }
 
 
